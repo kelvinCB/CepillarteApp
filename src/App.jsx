@@ -24,15 +24,9 @@ export default function TimerApp() {
   const [isMusicPlaying, setIsMusicPlaying] = useState(true);
   const audioContextRef = useRef(null);
   const musicNodesRef = useRef([]);
-  const timeLeftRef = useRef(INITIAL_TIME);
-  const timerStateRef = useRef({ phase: 'preparation', currentIteration: 1 });
 
   const phaseMeta = useMemo(() => PHASES[phase] ?? PHASES.preparation, [phase]);
   const PhaseIcon = phaseMeta.icon;
-
-  useEffect(() => {
-    timerStateRef.current = { phase, currentIteration };
-  }, [phase, currentIteration]);
 
   const initAudio = () => {
     if (!audioContextRef.current) {
@@ -92,32 +86,27 @@ export default function TimerApp() {
 
   useEffect(() => {
     if (!isRunning || phase === 'completed') return undefined;
-    const setTimerTime = (seconds) => {
-      timeLeftRef.current = seconds;
-      setTimeLeft(seconds);
-    };
-    const interval = setInterval(() => {
-      if (timeLeftRef.current > 1) {
-        setTimerTime(timeLeftRef.current - 1);
+    const timeout = setTimeout(() => {
+      if (timeLeft > 1) {
+        setTimeLeft((value) => value - 1);
         return;
       }
-      const { phase: currentPhase, currentIteration: iteration } = timerStateRef.current;
       playBeep();
-      if (currentPhase === 'preparation') { setPhase('work'); setCurrentIteration(1); setTimerTime(8); return; }
-      if (currentPhase === 'work' && iteration < 18) { setCurrentIteration(iteration + 1); setTimerTime(8); return; }
-      if (currentPhase === 'work') { setPhase('break'); setCurrentIteration(1); setTimerTime(40); return; }
-      if (currentPhase === 'break') { setPhase('finalWork'); setCurrentIteration(1); setTimerTime(8); return; }
-      if (currentPhase === 'finalWork' && iteration < 3) { setCurrentIteration(iteration + 1); setTimerTime(8); return; }
+      if (phase === 'preparation') { setPhase('work'); setCurrentIteration(1); setTimeLeft(8); return; }
+      if (phase === 'work' && currentIteration < 18) { setCurrentIteration((value) => value + 1); setTimeLeft(8); return; }
+      if (phase === 'work') { setPhase('break'); setCurrentIteration(1); setTimeLeft(40); return; }
+      if (phase === 'break') { setPhase('finalWork'); setCurrentIteration(1); setTimeLeft(8); return; }
+      if (phase === 'finalWork' && currentIteration < 3) { setCurrentIteration((value) => value + 1); setTimeLeft(8); return; }
       playCompletionSound();
       setPhase('completed');
       setIsRunning(false);
       createConfetti();
-      setTimerTime(0);
+      setTimeLeft(0);
     }, 1000);
-    return () => clearInterval(interval);
+    return () => clearTimeout(timeout);
     // Las funciones de sonido solo usan refs estables; incluirlas reiniciaría el intervalo cada render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isRunning, phase]);
+  }, [isRunning, phase, currentIteration, timeLeft]);
 
   useEffect(() => {
     if (!isRunning || phase === 'completed' || !isMusicPlaying) return undefined;
@@ -144,7 +133,6 @@ export default function TimerApp() {
   };
   const handleReset = () => {
     setIsRunning(false);
-    timeLeftRef.current = INITIAL_TIME;
     setTimeLeft(INITIAL_TIME);
     setCurrentIteration(1);
     setPhase('preparation');
@@ -177,10 +165,19 @@ export default function TimerApp() {
           <h1>Tu rutina comienza aquí</h1>
           <p className="subheadline">Todo listo en una sola pantalla.</p>
         </div>
-        <button type="button" onClick={handleMusicToggle} className="icon-toggle" title={isMusicPlaying ? 'Pausar música de fondo' : 'Activar música de fondo'} aria-label={isMusicPlaying ? 'Pausar música de fondo' : 'Activar música de fondo'} aria-pressed={isMusicPlaying}>
-          {isMusicPlaying ? <Volume2 size={21} className="sound-icon" /> : <VolumeX size={21} className="mute-icon" />}
-          <span>{isMusicPlaying ? 'Música' : 'Sin música'}</span>
-        </button>
+        <div className="header-actions">
+          <a className="spotify-link" href="https://open.spotify.com/" aria-label="Abrir Spotify">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="12" fill="currentColor" />
+              <path d="M6.2 9.4c4.1-1.15 8.3-.62 11.55 1.02M6.75 12.25c3.45-.88 6.9-.44 9.62.87M7.3 14.95c2.7-.62 5.35-.3 7.45.68" />
+            </svg>
+            <span>Spotify</span>
+          </a>
+          <button type="button" onClick={handleMusicToggle} className="icon-toggle" title={isMusicPlaying ? 'Pausar música de fondo' : 'Activar música de fondo'} aria-label={isMusicPlaying ? 'Pausar música de fondo' : 'Activar música de fondo'} aria-pressed={isMusicPlaying}>
+            {isMusicPlaying ? <Volume2 size={21} className="sound-icon" /> : <VolumeX size={21} className="mute-icon" />}
+            <span>{isMusicPlaying ? 'Música' : 'Sin música'}</span>
+          </button>
+        </div>
       </div>
       <section className="hero-panel" aria-label="Temporizador">
         <div className="phase-chip" style={{ color: phaseMeta.accent, borderColor: `${phaseMeta.accent}66` }}><PhaseIcon size={16} />{phaseMeta.label}</div>
