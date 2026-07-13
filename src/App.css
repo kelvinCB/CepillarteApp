@@ -29,9 +29,10 @@ body {
 
 .premium-screen {
   background:
-    radial-gradient(circle at top left, rgba(96, 165, 250, 0.18), transparent 25%),
-    radial-gradient(circle at top right, rgba(167, 139, 250, 0.18), transparent 20%),
-    linear-gradient(135deg, #0b1220 0%, #0f172a 40%, #111827 100%);
+    radial-gradient(circle at top left, rgba(34, 211, 238, 0.22), transparent 24%),
+    radial-gradient(circle at top right, rgba(124, 58, 237, 0.22), transparent 22%),
+    radial-gradient(circle at bottom left, rgba(16, 185, 129, 0.14), transparent 24%),
+    linear-gradient(145deg, #07111f 0%, #0b1220 42%, #140a2d 100%);
 }
 
 .floating-orb {
@@ -47,7 +48,7 @@ body {
   height: 280px;
   top: -70px;
   left: -60px;
-  background: rgba(59, 130, 246, 0.22);
+  background: rgba(34, 211, 238, 0.24);
 }
 
 .orb-purple {
@@ -55,7 +56,7 @@ body {
   height: 250px;
   bottom: -60px;
   right: -40px;
-  background: rgba(139, 92, 246, 0.22);
+  background: rgba(124, 58, 237, 0.26);
   animation-delay: -2s;
 }
 
@@ -138,7 +139,7 @@ body {
 
 .brand-pill {
   background: rgba(255, 255, 255, 0.08);
-  color: #93c5fd;
+  color: #67e8f9;
   margin-bottom: 0.8rem;
 }
 
@@ -172,7 +173,7 @@ body {
 }
 
 .sound-icon {
-  color: #93c5fd;
+  color: #67e8f9;
 }
 
 .mute-icon {
@@ -210,7 +211,8 @@ body {
   border-radius: 999px;
   display: grid;
   place-items: center;
-  box-shadow: 0 0 60px rgba(255, 255, 255, 0.06);
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.22), rgba(124, 58, 237, 0.28));
+  box-shadow: 0 0 60px rgba(34, 211, 238, 0.1);
 }
 
 .timer-orb-core {
