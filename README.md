@@ -1,14 +1,12 @@
-# Mario Focus Timer
+# CepillarteApp
 
-Una web app hecha con React + Vite para trabajar por rondas cortas con vibra tipo Mario:
+Una web app hecha con React + Vite para guiar una rutina de cepillado por fases, con temporizador visual y música retro generada en el navegador.
 
 - 40 segundos de preparación
-- 3 iteraciones de trabajo
-- 20 segundos de break entre rondas
-- música retro generada con Web Audio API
-- beep de transición
-- jingle final victorioso
-- confetti al completar
+- 18 intervalos de cepillado de 8 segundos
+- 40 segundos de descanso
+- 3 intervalos finales de 8 segundos
+- música retro, avisos de transición y celebración final
 
 ## Scripts
 
@@ -28,4 +26,4 @@ npm run preview
 
 ## Nota
 
-No usa archivos de audio externos. Todo el sonido se sintetiza en el navegador.
+No utiliza archivos de audio externos. Todo el sonido se sintetiza en el navegador.
