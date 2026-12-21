@@ -1,10 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Brush, Coffee, Pause, Play, Rocket, RotateCcw, Sparkles, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Brush, Camera, CameraOff, Coffee, Pause, Play, Rocket, RotateCcw, Sparkles, Trophy, Volume2, VolumeX } from 'lucide-react';
+import AlarmSettings from './brushing/AlarmSettings';
+import BrushingCamera from './brushing/BrushingCamera';
+import { EMPTY_SIGNAL } from './brushing/detector';
+import { rescheduleAlarms } from './brushing/notifications';
+import { dueSlot, formatMinute, loadState, saveState, slotStarts } from './brushing/schedule';
 import './App.css';
 
 const INITIAL_TIME = 40;
 const MUSIC_INTERVAL_MS = 4300;
 const CONFETTI_COLORS = ['#ff6b6b', '#4ecdc4', '#60a5fa', '#f59e0b', '#a78bfa'];
+const BRUSHING_PHASES = new Set(['work', 'finalWork']);
+/** La alarma dentro de la app suena tras este tiempo sin verte la cara o sin verte cepillarte. */
+const ALARM_GRACE_MS = 3000;
 const formatTime = (seconds) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 
 const PHASES = {
@@ -24,6 +32,21 @@ export default function TimerApp() {
   const [isMusicPlaying, setIsMusicPlaying] = useState(true);
   const audioContextRef = useRef(null);
   const musicNodesRef = useRef([]);
+  const [alarmState, setAlarmState] = useState(() => loadState());
+  const [now, setNow] = useState(() => Date.now());
+  const [cameraWanted, setCameraWanted] = useState(false);
+  const [signal, setSignal] = useState(EMPTY_SIGNAL);
+  const [waitTick, setWaitTick] = useState(0);
+  const [completedSlot, setCompletedSlot] = useState(null);
+  const signalRef = useRef(EMPTY_SIGNAL);
+  const lastFaceAtRef = useRef(0);
+  const lastBrushingAtRef = useRef(0);
+
+  // Turno pendiente: con él, la cámara es obligatoria y la rutina no se puede saltar.
+  const due = dueSlot(now, alarmState.config, alarmState.lastDoneSlot);
+  const cameraOn = cameraWanted || due !== null;
+  const cameraOnRef = useRef(cameraOn);
+  useEffect(() => { cameraOnRef.current = cameraOn; }, [cameraOn]);
 
   const phaseMeta = useMemo(() => PHASES[phase] ?? PHASES.preparation, [phase]);
   const PhaseIcon = phaseMeta.icon;
@@ -87,6 +110,11 @@ export default function TimerApp() {
   useEffect(() => {
     if (!isRunning || phase === 'completed') return undefined;
     const timeout = setTimeout(() => {
+      // Con la cámara activa, las tandas de cepillado solo avanzan mientras te ve cepillándote.
+      if (cameraOnRef.current && BRUSHING_PHASES.has(phase) && !signalRef.current.brushing) {
+        setWaitTick((value) => value + 1);
+        return;
+      }
       if (timeLeft > 1) {
         setTimeLeft((value) => value - 1);
         return;
@@ -106,7 +134,7 @@ export default function TimerApp() {
     return () => clearTimeout(timeout);
     // Las funciones de sonido solo usan refs estables; incluirlas reiniciaría el intervalo cada render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isRunning, phase, currentIteration, timeLeft]);
+  }, [isRunning, phase, currentIteration, timeLeft, waitTick]);
 
   useEffect(() => {
     if (!isRunning || phase === 'completed' || !isMusicPlaying) return undefined;
@@ -123,6 +151,79 @@ export default function TimerApp() {
     });
   }, []);
 
+  // Reloj de la alarma: revisa cada 15 s y al volver a la app si hay un turno pendiente.
+  useEffect(() => {
+    const refresh = () => setNow(Date.now());
+    const interval = setInterval(refresh, 15000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { clearInterval(interval); document.removeEventListener('visibilitychange', refresh); };
+  }, []);
+
+  // Mantiene programadas las alarmas del teléfono para los próximos días.
+  useEffect(() => {
+    rescheduleAlarms(Date.now(), alarmState.config, alarmState.lastDoneSlot).catch(() => {});
+  }, [alarmState]);
+
+  const handleSignal = useCallback((next) => {
+    const at = Date.now();
+    signalRef.current = next;
+    if (next.faceVisible) lastFaceAtRef.current = at;
+    if (next.brushing) lastBrushingAtRef.current = at;
+    setSignal(next);
+  }, []);
+
+  // Al entrar a una tanda de cepillado hay unos segundos para empezar antes de que suene.
+  useEffect(() => {
+    lastBrushingAtRef.current = Date.now();
+    if (!cameraOn) lastFaceAtRef.current = 0;
+    else lastFaceAtRef.current = Date.now();
+  }, [phase, cameraOn]);
+
+  // Alarma dentro de la app: suena con un turno pendiente sin empezar, o cuando la cámara deja de verte cepillándote.
+  useEffect(() => {
+    if (!cameraOn || phase === 'completed') return undefined;
+    const interval = setInterval(() => {
+      const at = Date.now();
+      const pendingNotStarted = due !== null && !isRunning;
+      const noFace = isRunning && at - lastFaceAtRef.current > ALARM_GRACE_MS;
+      const stopped = isRunning && BRUSHING_PHASES.has(phase) && at - lastBrushingAtRef.current > ALARM_GRACE_MS;
+      if (pendingNotStarted || noFace || stopped) {
+        playTone(1900, 0.18, 'square', 0.5);
+        playTone(1400, 0.18, 'square', 0.5, 0.22);
+      }
+    }, 700);
+    return () => clearInterval(interval);
+    // playTone solo usa refs estables.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cameraOn, phase, isRunning, due]);
+
+  // Terminar la rutina frente a la cámara apaga el turno pendiente y sus repeticiones.
+  useEffect(() => {
+    if (phase !== 'completed' || !cameraOn) return;
+    const at = Date.now();
+    const slot = due ?? slotStarts(at, alarmState.config, 0).filter((start) => start <= at).pop() ?? null;
+    if (slot === null || !alarmState.config.enabled) return;
+    const next = { ...alarmState, lastDoneSlot: Math.max(alarmState.lastDoneSlot, slot) };
+    saveState(next);
+    setAlarmState(next);
+    setCompletedSlot(slot);
+    setNow(at);
+    // Solo debe correr al completar la rutina.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase]);
+
+  const handleAlarmConfig = (config) => {
+    const at = Date.now();
+    // Al activarla, empieza con el próximo turno y no con uno que ya pasó.
+    const lastDoneSlot = config.enabled && !alarmState.config.enabled
+      ? Math.max(alarmState.lastDoneSlot, slotStarts(at, config, 0).filter((start) => start <= at).pop() ?? 0)
+      : alarmState.lastDoneSlot;
+    const next = { config, lastDoneSlot };
+    saveState(next);
+    setAlarmState(next);
+    setNow(at);
+  };
+
   const handleStartPause = () => { initAudio(); setIsRunning((value) => !value); };
   const handleMusicToggle = () => {
     initAudio();
@@ -132,6 +233,7 @@ export default function TimerApp() {
     });
   };
   const handleReset = () => {
+    setCompletedSlot(null);
     setIsRunning(false);
     setTimeLeft(INITIAL_TIME);
     setCurrentIteration(1);
@@ -150,6 +252,7 @@ export default function TimerApp() {
         <div className="pill success-pill">Rutina finalizada</div>
         <h1>¡Lo lograste!</h1>
         <p>{phaseMeta.message}</p>
+        {completedSlot !== null && <p className="alarm-off-note">Alarma apagada hasta el próximo turno.</p>}
         <button type="button" onClick={handleReset} className="btn success-btn"><RotateCcw size={20} />Nueva sesión</button>
       </main>
     </div>;
@@ -179,6 +282,11 @@ export default function TimerApp() {
           </button>
         </div>
       </div>
+      {due !== null && <section className="due-banner" role="alert">
+        <strong>Cepillado pendiente de las {formatMinute(new Date(due).getHours() * 60 + new Date(due).getMinutes())}</strong>
+        <span>La alarma sigue hasta que completes la rutina frente a la cámara.</span>
+      </section>}
+      {cameraOn && <BrushingCamera onSignal={handleSignal} />}
       <section className="hero-panel" aria-label="Temporizador">
         <div className="phase-chip" style={{ color: phaseMeta.accent, borderColor: `${phaseMeta.accent}66` }}><PhaseIcon size={16} />{phaseMeta.label}</div>
         <div className={`timer-orb ${isRunning ? 'running' : ''}`}>
@@ -186,7 +294,7 @@ export default function TimerApp() {
             <div className="timer-orb-core"><div className="timer-text">{formatTime(timeLeft)}</div><div className="timer-subtext">restante</div></div>
           </div>
         </div>
-        <p className="phase-message">{phaseMeta.message}</p>
+        <p className="phase-message">{cameraOn && BRUSHING_PHASES.has(phase) && isRunning && !signal.brushing ? 'Pausado: la cámara no te ve cepillándote.' : phaseMeta.message}</p>
       </section>
       <section className="status-grid" aria-label="Estado de la rutina">
         <div className="premium-status"><span>Fase</span><strong>{phaseMeta.label}</strong></div>
@@ -200,6 +308,12 @@ export default function TimerApp() {
         <button type="button" onClick={handleStartPause} className="btn" style={{ background: phaseMeta.accent }}>{isRunning ? <><Pause size={20} />Pausar</> : <><Play size={20} />Iniciar rutina</>}</button>
         <button type="button" onClick={handleReset} className="btn secondary-btn"><RotateCcw size={20} />Reiniciar</button>
       </div>
+      <div className="camera-actions">
+        <button type="button" className="btn secondary-btn" disabled={due !== null} onClick={() => setCameraWanted((value) => !value)}>
+          {cameraOn ? <><CameraOff size={20} />{due !== null ? 'Cámara obligatoria' : 'Apagar cámara'}</> : <><Camera size={20} />Usar cámara</>}
+        </button>
+      </div>
+      <AlarmSettings config={alarmState.config} due={due !== null} onChange={handleAlarmConfig} />
     </main>
   </div>;
 }
