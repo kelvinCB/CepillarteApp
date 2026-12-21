@@ -33,3 +33,20 @@ button { font: inherit; }
 @media (max-width: 580px) { .screen { align-items: start; padding: 10px; overflow-y: auto; }.card { min-height: 0; max-height: none; padding: 16px; border-radius: 22px; }.header-block { align-items: flex-start; }.app-card-simple h1 { font-size: 1.4rem; }.subheadline { display: none; }.header-actions { gap: 6px; }.icon-toggle, .spotify-link { padding: .6rem; }.icon-toggle span, .spotify-link span { display: none; }.hero-panel { grid-template-columns: 1fr; grid-template-rows: auto auto auto; justify-items: center; row-gap: 10px; margin: 12px 0; padding: 14px; }.timer-orb { grid-row: 2; }.timer-orb-ring { width: min(48vw, 200px); }.phase-chip, .phase-message { grid-column: 1; justify-self: center; text-align: center; }.phase-message { font-size: .88rem; }.premium-status { padding: .55rem .7rem; }.premium-status strong { font-size: .9rem; }.phase-section { margin: 10px 0 12px; }.btn { min-height: 48px; } }
 @media (max-height: 720px) and (min-width: 581px) { .card { padding: 16px 24px; }.hero-panel { margin: 12px 0; padding: 14px; }.timer-orb-ring { width: 174px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* Alarma diaria y cámara de cepillado */
+.due-banner { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; margin-bottom: 14px; border-radius: 18px; background: rgba(248, 113, 113, .16); border: 1px solid rgba(248, 113, 113, .55); color: #fecaca; text-align: left; }
+.due-banner strong { color: #fff; font-size: 1.02rem; }
+.camera-panel { position: relative; overflow: hidden; margin-bottom: 14px; border-radius: 22px; border: 2px solid rgba(255, 255, 255, .18); background: #000; aspect-ratio: 3 / 4; max-height: 42vh; }
+.camera-panel.camera-brushing { border-color: #4ade80; }
+.camera-panel.camera-still, .camera-panel.camera-noHand, .camera-panel.camera-noFace { border-color: #fb923c; }
+.camera-video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+.camera-status { position: absolute; left: 12px; right: 12px; bottom: 12px; padding: 10px 12px; border-radius: 14px; background: rgba(0, 0, 0, .66); color: #fff; font-weight: 700; }
+.camera-actions { margin-top: 12px; }
+.camera-actions .btn { width: 100%; }
+.alarm-settings { margin-top: 14px; text-align: left; }
+.alarm-settings-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 12px 14px; border-radius: 16px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .06); color: inherit; font: inherit; cursor: pointer; }
+.alarm-settings-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 4px 0; }
+.alarm-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.alarm-row input[type='time'] { padding: 6px 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .2); background: rgba(0, 0, 0, .25); color: inherit; font: inherit; }
+.alarm-note, .alarm-off-note { margin: 0; font-size: .9rem; opacity: .85; }
