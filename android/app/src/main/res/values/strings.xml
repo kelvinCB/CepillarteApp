@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Cepillarte</string>
+    <string name="alarm_title">Hora de cepillarte</string>
+    <string name="alarm_text">La alarma sigue hasta que completes la rutina frente a la cámara.</string>
+    <string name="alarm_channel_name">Alarma de cepillado</string>
+    <string name="alarm_channel_description">Suena por la mañana y por la noche hasta que completas la rutina frente a la cámara.</string>
+</resources>
