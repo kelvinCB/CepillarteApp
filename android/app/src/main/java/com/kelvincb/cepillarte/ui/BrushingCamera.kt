@@ -6,21 +6,24 @@ import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
@@ -40,27 +43,29 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.pose.Pose
-import com.google.mlkit.vision.pose.PoseDetection
-import com.google.mlkit.vision.pose.PoseLandmark
-import com.google.mlkit.vision.pose.defaults.PoseDetectorOptions
+import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetectorOptions
+import com.google.mlkit.vision.face.FaceLandmark
+import com.kelvincb.cepillarte.brushing.Box as Region
 import com.kelvincb.cepillarte.brushing.BrushingDetector
-import com.kelvincb.cepillarte.brushing.BrushingFrame
 import com.kelvincb.cepillarte.brushing.BrushingSignal
-import com.kelvincb.cepillarte.brushing.Landmark
+import com.kelvincb.cepillarte.brushing.FaceSighting
+import com.kelvincb.cepillarte.brushing.NO_SIGNAL
+import com.kelvincb.cepillarte.brushing.foreheadRegion
+import com.kelvincb.cepillarte.brushing.mouthRegion
+import com.kelvincb.cepillarte.brushing.sampleGrid
 import java.util.concurrent.Executors
-
-val NO_SIGNAL = BrushingSignal(faceVisible = false, handAtMouth = false, moving = false, brushing = false)
 
 /**
  * Cámara frontal en vivo. Cada cuadro se analiza en el teléfono con ML Kit y se descarta:
  * no se guarda ni se envía ninguna imagen.
  */
-@androidx.annotation.OptIn(ExperimentalGetImage::class)
 @Composable
 fun BrushingCamera(onSignal: (BrushingSignal) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -73,44 +78,44 @@ fun BrushingCamera(onSignal: (BrushingSignal) -> Unit, modifier: Modifier = Modi
     var signal by remember { mutableStateOf(NO_SIGNAL) }
     val detector = remember { BrushingDetector() }
     val executor = remember { Executors.newSingleThreadExecutor() }
-    val poseDetector = remember {
-        PoseDetection.getClient(PoseDetectorOptions.Builder().setDetectorMode(PoseDetectorOptions.STREAM_MODE).build())
+    val faceDetector = remember {
+        FaceDetection.getClient(
+            FaceDetectorOptions.Builder()
+                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                .setMinFaceSize(0.2f)
+                .build(),
+        )
     }
 
     LaunchedEffect(Unit) { if (!granted) permission.launch(Manifest.permission.CAMERA) }
 
     DisposableEffect(Unit) {
         onDispose {
-            poseDetector.close()
+            faceDetector.close()
             executor.shutdown()
             currentOnSignal(NO_SIGNAL)
         }
     }
 
-    fun onPose(pose: Pose?, width: Int, height: Int) {
-        signal = detector.onFrame(pose?.let { toFrame(it) }, SystemClock.elapsedRealtime())
-        currentOnSignal(signal)
+    fun report(next: BrushingSignal) {
+        signal = next
+        currentOnSignal(next)
     }
 
-    val borderColor = when {
-        signal.brushing -> Color(0xFF4ADE80)
-        else -> Color(0xFFFB923C)
-    }
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(320.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .border(2.dp, borderColor, RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(28.dp))
             .background(Color.Black),
     ) {
         if (!granted) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(20.dp),
+                modifier = Modifier.fillMaxSize().padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text("Necesito la cámara para ver que te cepillas.", textAlign = TextAlign.Center)
+                Text("Necesito la cámara para ver que te cepillas.", color = Color.White, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = { permission.launch(Manifest.permission.CAMERA) }) { Text("Permitir cámara") }
             }
@@ -125,23 +130,36 @@ fun BrushingCamera(onSignal: (BrushingSignal) -> Unit, modifier: Modifier = Modi
                     providerFuture.addListener({
                         val provider = providerFuture.get()
                         val preview = Preview.Builder().build().also { it.surfaceProvider = surfaceProvider }
+                        // RGBA ya girada a vertical: así la cara de ML Kit y los píxeles usan las mismas coordenadas.
                         val analysis = ImageAnalysis.Builder()
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                            .setOutputImageRotationEnabled(true)
                             .build()
                         analysis.setAnalyzer(executor) { proxy ->
-                            val media = proxy.image
-                            if (media == null) {
-                                proxy.close()
-                                return@setAnalyzer
+                            val bitmap = runCatching { proxy.toBitmap() }.getOrNull()
+                            proxy.close()
+                            if (bitmap == null) return@setAnalyzer
+                            val width = bitmap.width
+                            val height = bitmap.height
+                            val pixels = IntArray(width * height)
+                            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+                            val task = faceDetector.process(InputImage.fromBitmap(bitmap, 0))
+                            val faces = runCatching { com.google.android.gms.tasks.Tasks.await(task) }.getOrNull()
+                            val now = SystemClock.elapsedRealtime()
+                            val face = faces?.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
+                            val next = if (face == null) {
+                                detector.onFrame(false, null, null, now)
+                            } else {
+                                val sighting = sightingOf(face)
+                                detector.onFrame(
+                                    true,
+                                    sampleGrid(pixels, width, height, mouthRegion(sighting)),
+                                    sampleGrid(pixels, width, height, foreheadRegion(sighting)),
+                                    now,
+                                )
                             }
-                            val rotation = proxy.imageInfo.rotationDegrees
-                            val sideways = rotation == 90 || rotation == 270
-                            val width = if (sideways) proxy.height else proxy.width
-                            val height = if (sideways) proxy.width else proxy.height
-                            poseDetector.process(InputImage.fromMediaImage(media, rotation))
-                                .addOnSuccessListener(mainExecutor) { onPose(it, width, height) }
-                                .addOnFailureListener(mainExecutor) { onPose(null, width, height) }
-                                .addOnCompleteListener { proxy.close() }
+                            mainExecutor.execute { report(next) }
                         }
                         val selector = if (provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) {
                             CameraSelector.DEFAULT_FRONT_CAMERA
@@ -157,44 +175,59 @@ fun BrushingCamera(onSignal: (BrushingSignal) -> Unit, modifier: Modifier = Modi
             },
             modifier = Modifier.fillMaxSize(),
         )
-        Text(
-            text = guidance(signal),
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(12.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xAA000000))
-                .padding(10.dp),
+        DetectionChip(signal, Modifier.align(Alignment.TopCenter).padding(14.dp))
+        MotionMeter(signal, Modifier.align(Alignment.BottomCenter).padding(14.dp))
+    }
+}
+
+private fun sightingOf(face: Face): FaceSighting {
+    val box = face.boundingBox
+    val mouth = listOf(FaceLandmark.MOUTH_BOTTOM, FaceLandmark.MOUTH_LEFT, FaceLandmark.MOUTH_RIGHT)
+        .mapNotNull { face.getLandmark(it)?.position }
+    return FaceSighting(
+        face = Region(box.left.toFloat(), box.top.toFloat(), box.width().toFloat(), box.height().toFloat()),
+        mouthX = mouth.takeIf { it.isNotEmpty() }?.map { it.x }?.average()?.toFloat(),
+        mouthY = mouth.takeIf { it.isNotEmpty() }?.map { it.y }?.average()?.toFloat(),
+    )
+}
+
+/** Lo que la app ve ahora mismo, en una frase y un color. */
+@Composable
+private fun DetectionChip(signal: BrushingSignal, modifier: Modifier) {
+    val (color, text) = when {
+        !signal.faceVisible -> Bad to "No veo tu cara"
+        signal.brushing -> Good to "Te veo cepillándote"
+        else -> Warn to "Cepíllate para que avance"
+    }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xCC0B1220))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(12.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(10.dp))
+        Text(text, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+    }
+}
+
+/** Barra de movimiento: sube cuando la app nota el cepillado. */
+@Composable
+private fun MotionMeter(signal: BrushingSignal, modifier: Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(10.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x66FFFFFF)),
+    ) {
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(signal.level.coerceIn(0.03f, 1f))
+                .clip(RoundedCornerShape(50))
+                .background(if (signal.brushing) Good else Warn),
         )
     }
-}
-
-private fun guidance(signal: BrushingSignal): String = when {
-    !signal.faceVisible -> "Muéstrame tu cara y tus hombros"
-    !signal.handAtMouth -> "Lleva el cepillo a la boca"
-    !signal.brushing -> "¡Muévelo! Sigue cepillando"
-    else -> "Así, sigue cepillando"
-}
-
-/** Toma de la pose los puntos de la cara, los hombros y las manos. */
-private fun toFrame(pose: Pose): BrushingFrame {
-    fun point(type: Int): Landmark? = pose.getPoseLandmark(type)?.let {
-        Landmark(it.position.x, it.position.y, it.inFrameLikelihood)
-    }
-    return BrushingFrame(
-        nose = point(PoseLandmark.NOSE),
-        mouthLeft = point(PoseLandmark.LEFT_MOUTH),
-        mouthRight = point(PoseLandmark.RIGHT_MOUTH),
-        leftShoulder = point(PoseLandmark.LEFT_SHOULDER),
-        rightShoulder = point(PoseLandmark.RIGHT_SHOULDER),
-        handPoints = listOf(
-            PoseLandmark.LEFT_WRIST, PoseLandmark.RIGHT_WRIST,
-            PoseLandmark.LEFT_INDEX, PoseLandmark.RIGHT_INDEX,
-            PoseLandmark.LEFT_THUMB, PoseLandmark.RIGHT_THUMB,
-        ).mapNotNull(::point),
-    )
 }

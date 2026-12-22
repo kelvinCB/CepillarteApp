@@ -1,68 +1,94 @@
 package com.kelvincb.cepillarte.brushing
 
-import com.kelvincb.cepillarte.brushing.Landmark
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BrushingDetectorTest {
-    private fun point(x: Float, y: Float) = Landmark(x, y, 0.9f)
+    private val still = FloatArray(16 * 12) { 100f }
+    private fun noisy(i: Int, amount: Float) = FloatArray(16 * 12) { 100f + if ((it + i) % 2 == 0) amount else -amount }
 
-    /** Face at the top centre of a 480x640 frame, shoulders 200 px apart. */
-    private fun frame(hand: Landmark?) = BrushingFrame(
-        nose = point(240f, 200f),
-        mouthLeft = point(225f, 240f),
-        mouthRight = point(255f, 240f),
-        leftShoulder = point(140f, 330f),
-        rightShoulder = point(340f, 330f),
-        handPoints = listOfNotNull(hand),
-    )
-
-    private fun run(detector: BrushingDetector, seconds: Int, hand: (Int) -> Landmark?): BrushingSignal {
-        var last = BrushingSignal(false, false, false, false)
-        // 15 frames per second.
-        for (i in 0 until seconds * 15) last = detector.onFrame(frame(hand(i)), i * 66L)
+    /** 10 cuadros por segundo durante [seconds]. */
+    private fun run(
+        detector: BrushingDetector,
+        seconds: Int,
+        face: Boolean = true,
+        mouth: (Int) -> FloatArray,
+        forehead: (Int) -> FloatArray = { still },
+    ): BrushingSignal {
+        var last = NO_SIGNAL
+        for (i in 0 until seconds * 10) last = detector.onFrame(face, mouth(i), forehead(i), i * 100L)
         return last
     }
 
     @Test
-    fun handScrubbingAtTheMouthCountsAsBrushing() {
-        val signal = run(BrushingDetector(), seconds = 3) { i -> point(if (i % 2 == 0) 230f else 260f, 245f) }
+    fun movimientoEnLaBocaConLaFrenteQuietaEsCepillado() {
+        val signal = run(BrushingDetector(), 3, mouth = { noisy(it, 12f) })
         assertTrue(signal.faceVisible)
-        assertTrue(signal.handAtMouth)
         assertTrue(signal.brushing)
+        assertTrue(signal.level > 0.3f)
     }
 
     @Test
-    fun stillHandAtTheMouthIsNotBrushing() {
-        val signal = run(BrushingDetector(), seconds = 3) { point(245f, 245f) }
-        assertTrue(signal.handAtMouth)
-        assertFalse(signal.brushing)
-    }
-
-    @Test
-    fun handMovingFarFromTheMouthIsNotBrushing() {
-        val signal = run(BrushingDetector(), seconds = 3) { i -> point(if (i % 2 == 0) 100f else 140f, 560f) }
+    fun caraQuietaNoEsCepillado() {
+        val signal = run(BrushingDetector(), 3, mouth = { still })
         assertTrue(signal.faceVisible)
-        assertFalse(signal.handAtMouth)
         assertFalse(signal.brushing)
     }
 
     @Test
-    fun noPersonIsNotBrushing() {
-        val detector = BrushingDetector()
-        var signal = BrushingSignal(true, true, true, true)
-        for (i in 0 until 30) signal = detector.onFrame(null, i * 66L)
+    fun siTodaLaCaraSeMueveEsElTelefonoYNoCuenta() {
+        val signal = run(BrushingDetector(), 3, mouth = { noisy(it, 12f) }, forehead = { noisy(it, 12f) })
+        assertFalse(signal.brushing)
+    }
+
+    @Test
+    fun sinCaraNoHayCepillado() {
+        val signal = run(BrushingDetector(), 3, face = false, mouth = { noisy(it, 12f) })
         assertFalse(signal.faceVisible)
         assertFalse(signal.brushing)
     }
 
     @Test
-    fun brushingStopsBeingSeenSoonAfterTheHandLeaves() {
+    fun dejaDeContarPocoDespuesDeParar() {
         val detector = BrushingDetector()
-        run(detector, seconds = 3) { i -> point(if (i % 2 == 0) 230f else 260f, 245f) }
-        var signal = BrushingSignal(false, false, false, true)
-        for (i in 45 until 45 + 30) signal = detector.onFrame(frame(null), i * 66L)
+        run(detector, 3, mouth = { noisy(it, 12f) })
+        var signal = NO_SIGNAL
+        for (i in 30 until 50) signal = detector.onFrame(true, still, still, i * 100L)
         assertFalse(signal.brushing)
+    }
+
+    @Test
+    fun unaPausaCortaNoCortaElCepillado() {
+        val detector = BrushingDetector()
+        run(detector, 3, mouth = { noisy(it, 12f) })
+        var signal = NO_SIGNAL
+        // Tres cuadros quietos (0,3 s) en medio del cepillado.
+        for (i in 30 until 33) signal = detector.onFrame(true, still, still, i * 100L)
+        assertTrue(signal.brushing)
+    }
+
+    @Test
+    fun laZonaDeLaBocaSigueALaCara() {
+        val sighting = FaceSighting(Box(100f, 100f, 200f, 240f), mouthX = 200f, mouthY = 280f)
+        val mouth = mouthRegion(sighting)
+        assertEquals(200f, mouth.left + mouth.width / 2, 0.01f)
+        assertTrue(mouth.top < 280f && mouth.bottom > 280f)
+        val forehead = foreheadRegion(sighting)
+        assertTrue(forehead.bottom <= mouth.top)
+    }
+
+    @Test
+    fun laCuadriculaLeeElBrillo() {
+        val w = 64
+        val h = 48
+        val white = IntArray(w * h) { 0xFFFFFFFF.toInt() }
+        val grid = sampleGrid(white, w, h, Box(0f, 0f, 64f, 48f))
+        assertNotNull(grid)
+        assertEquals(255f, grid!![0], 1f)
+        assertNull(sampleGrid(white, w, h, Box(0f, 0f, 4f, 4f)))
     }
 }

@@ -3,17 +3,24 @@ package com.kelvincb.cepillarte.alarm
 import java.time.Instant
 import java.time.ZoneId
 
-/** Horas de la alarma, en minutos desde la medianoche (hora local). */
+/** Las alarmas que elegiste, en minutos desde la medianoche (hora local). */
 data class AlarmConfig(
     val enabled: Boolean = false,
-    val morningMinute: Int = DEFAULT_MORNING,
-    val nightMinute: Int = DEFAULT_NIGHT,
+    val times: List<Int> = DEFAULT_TIMES,
 ) {
-    val slots: List<Int> get() = listOf(morningMinute, nightMinute).distinct().sorted()
+    /** Horas sin repetir y en orden. */
+    val slots: List<Int> get() = times.filter { it in 0 until 24 * 60 }.distinct().sorted()
+
+    fun withTime(minute: Int): AlarmConfig = copy(times = (times + minute).distinct().sorted().take(MAX_ALARMS))
+    fun withoutTime(minute: Int): AlarmConfig = copy(times = times - minute)
+    fun replaceTime(old: Int, new: Int): AlarmConfig = copy(times = (times - old + new).distinct().sorted())
 
     companion object {
-        const val DEFAULT_MORNING = 8 * 60
-        const val DEFAULT_NIGHT = 21 * 60 + 30
+        val DEFAULT_TIMES = listOf(8 * 60, 21 * 60 + 30)
+        const val MAX_ALARMS = 8
+
+        fun encode(times: List<Int>): String = times.joinToString(",")
+        fun decode(text: String?): List<Int>? = text?.split(",")?.mapNotNull { it.trim().toIntOrNull() }
     }
 }
 

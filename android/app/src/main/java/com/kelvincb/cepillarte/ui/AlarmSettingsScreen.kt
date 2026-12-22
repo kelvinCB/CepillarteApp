@@ -15,17 +15,24 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -69,7 +76,7 @@ fun AlarmSettingsScreen(onBack: () -> Unit) {
         refresh++
     }
 
-    // Se vuelven a leer al volver de Ajustes.
+    // Se vuelven a leer al volver de Ajustes del teléfono.
     val exact = remember(refresh) { Alarms.canScheduleExact(context) }
     val fullScreen = remember(refresh) { Alarms.canUseFullScreen(context) }
     val notifications = remember(refresh) {
@@ -102,95 +109,116 @@ fun AlarmSettingsScreen(onBack: () -> Unit) {
             .systemBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver") }
-            Text("Alarma diaria", fontSize = 24.sp, fontWeight = FontWeight.Black)
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver", tint = TextMain) }
+            Text("Alarmas", fontSize = 28.sp, fontWeight = FontWeight.Black)
         }
-        Card {
+
+        SettingsCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Obligarme a cepillarme", fontWeight = FontWeight.Bold)
-                    Text(
-                        "Dos alarmas al día que solo se apagan cuando la cámara te ve cepillándote toda la rutina.",
-                        color = Muted,
-                        fontSize = 14.sp,
-                    )
+                    Text("Obligarme a cepillarme", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text("Cada alarma suena hasta que terminas la rutina frente a la cámara.", color = TextSoft, fontSize = 14.sp)
                 }
+                Spacer(Modifier.width(12.dp))
                 // Con un cepillado pendiente no se puede apagar: primero cepíllate.
                 Switch(checked = config.enabled, enabled = !due, onCheckedChange = { apply(config.copy(enabled = it)) })
             }
-            if (due) Text("Tienes un cepillado pendiente. Termínalo para poder cambiar esto.", color = Danger, fontSize = 14.sp)
+            if (due) Text("Tienes un cepillado pendiente. Termínalo para poder cambiar las alarmas.", color = Bad, fontSize = 14.sp)
         }
-        Card {
-            TimeRow("Mañana", config.morningMinute, enabled = !due) { pickTime(config.morningMinute) { apply(config.copy(morningMinute = it)) } }
-            TimeRow("Noche", config.nightMinute, enabled = !due) { pickTime(config.nightMinute) { apply(config.copy(nightMinute = it)) } }
+
+        Text("Tus alarmas", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        if (config.slots.isEmpty()) {
+            Text("No tienes alarmas. Agrega una abajo.", color = TextSoft)
         }
+        config.slots.forEach { minute ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Card)
+                    .clickable(enabled = !due) { pickTime(minute) { apply(config.replaceTime(minute, it)) } }
+                    .padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(formatMinute(minute), fontSize = 30.sp, fontWeight = FontWeight.Black, color = if (config.enabled) TextMain else TextSoft)
+                    Text("Toca para cambiar la hora", color = TextSoft, fontSize = 13.sp)
+                }
+                IconButton(onClick = { apply(config.withoutTime(minute)) }, enabled = !due) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Borrar la alarma de las ${formatMinute(minute)}", tint = if (due) TextSoft else Bad)
+                }
+            }
+        }
+        if (config.slots.size < AlarmConfig.MAX_ALARMS) {
+            OutlinedButton(
+                onClick = { pickTime(12 * 60) { apply(config.withTime(it)) } },
+                enabled = !due,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, tint = TextMain)
+                Spacer(Modifier.width(8.dp))
+                Text("Agregar alarma", color = TextMain, fontSize = 16.sp)
+            }
+        }
+
         if (config.enabled) {
-            Card {
-                Text("Para que funcione bien", fontWeight = FontWeight.Bold)
+            SettingsCard {
+                Text("Permisos", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 PermissionRow("Notificaciones", notifications) {
                     if (Build.VERSION.SDK_INT >= 33) notificationsPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
-                PermissionRow("Alarmas a la hora exacta", exact) { openSettings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM) }
+                PermissionRow("Sonar a la hora exacta", exact) { openSettings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM) }
                 if (Build.VERSION.SDK_INT >= 34) {
-                    PermissionRow("Alarma a pantalla completa", fullScreen) { openSettings(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT) }
+                    PermissionRow("Abrirse a pantalla completa", fullScreen) { openSettings(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT) }
                 }
             }
-            OutlinedButton(
+            Button(
                 onClick = {
                     Alarms.scheduleTest(context)
                     Toast.makeText(context, "La alarma de prueba suena en 1 minuto", Toast.LENGTH_LONG).show()
                 },
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-            ) { Text("Probar la alarma en 1 minuto") }
-            Text(
-                "La prueba funciona como una alarma real: para apagarla tienes que completar la rutina frente a la cámara.",
-                color = Muted,
-                fontSize = 13.sp,
-            )
+                enabled = !due,
+                colors = ButtonDefaults.buttonColors(containerColor = Brand, contentColor = Color.White),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+            ) { Text("Probar una alarma en 1 minuto", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+            Text("La prueba es como una alarma real: se apaga al terminar la rutina.", color = TextSoft, fontSize = 14.sp)
         }
+
         Text(
-            "La cámara solo se usa en el teléfono: las imágenes se analizan al momento y no se guardan ni se envían. " +
-                "Si algo falla, un turno deja de insistir 3 horas después de sonar.",
-            color = Muted,
+            "La cámara solo se usa en el teléfono: no se guardan ni se envían imágenes. " +
+                "Si algo falla, una alarma deja de insistir 3 horas después de sonar.",
+            color = TextSoft,
             fontSize = 13.sp,
         )
     }
 }
 
 @Composable
-private fun Card(content: @Composable () -> Unit) {
+private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(NightCard.copy(alpha = 0.85f))
-            .padding(16.dp),
+            .clip(RoundedCornerShape(24.dp))
+            .background(Card)
+            .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) { content() }
-}
-
-@Composable
-private fun TimeRow(label: String, minute: Int, enabled: Boolean, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, modifier = Modifier.weight(1f))
-        Text(formatMinute(minute), fontWeight = FontWeight.Bold, color = if (enabled) Color.White else Muted)
-    }
+        content = content,
+    )
 }
 
 @Composable
 private fun PermissionRow(label: String, granted: Boolean, onAllow: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, modifier = Modifier.weight(1f), fontSize = 14.sp)
-        if (granted) Text("Listo", color = Color(0xFF4ADE80), fontSize = 14.sp) else TextButton(onClick = onAllow) { Text("Permitir") }
+        Text(label, modifier = Modifier.weight(1f), fontSize = 16.sp, color = TextMain)
+        if (granted) {
+            Text("✓ Listo", color = Good, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        } else {
+            TextButton(onClick = onAllow) { Text("Permitir", color = Warn, fontWeight = FontWeight.Bold) }
+        }
     }
 }

@@ -1,117 +1,143 @@
 package com.kelvincb.cepillarte.brushing
 
-import kotlin.math.hypot
+import kotlin.math.abs
 
-/** Un punto del cuerpo en píxeles de la imagen, con la confianza del detector (0..1). */
-data class Landmark(val x: Float, val y: Float, val confidence: Float)
+/** Rectángulo en píxeles de la imagen (ya girada a vertical). */
+data class Box(val left: Float, val top: Float, val width: Float, val height: Float) {
+    val right: Float get() = left + width
+    val bottom: Float get() = top + height
+}
 
-/**
- * The body points the brushing check needs from one camera frame, in upright image coordinates.
- * Any point may be missing when the detector does not see it.
- */
-data class BrushingFrame(
-    val nose: Landmark?,
-    val mouthLeft: Landmark?,
-    val mouthRight: Landmark?,
-    val leftShoulder: Landmark?,
-    val rightShoulder: Landmark?,
-    /** Wrist, index and thumb points of both hands. */
-    val handPoints: List<Landmark>,
-)
+/** Lo que ve la cámara en un cuadro: la cara y, si hay, el centro de la boca. */
+data class FaceSighting(val face: Box, val mouthX: Float?, val mouthY: Float?)
 
 data class BrushingSignal(
-    /** Face and shoulders are in the picture. */
+    /** Hay una cara frente a la cámara. */
     val faceVisible: Boolean,
-    /** A hand is held at the mouth. */
-    val handAtMouth: Boolean,
-    /** That hand keeps moving back and forth, the way it does while brushing. */
-    val moving: Boolean,
-    /** Smoothed verdict: brushing over the last moment, not just in this frame. */
+    /** Veredicto suavizado: te está viendo cepillarte. */
     val brushing: Boolean,
+    /** 0..1, cuánto movimiento hay en la boca comparado con el resto de la cara. Para la barra de la pantalla. */
+    val level: Float,
 )
 
+val NO_SIGNAL = BrushingSignal(faceVisible = false, brushing = false, level = 0f)
+
+/** Zona de la boca: ancha y baja, para que entren el cepillo, la mano y la mandíbula. */
+fun mouthRegion(sighting: FaceSighting): Box {
+    val f = sighting.face
+    val cx = sighting.mouthX ?: (f.left + f.width / 2)
+    val cy = sighting.mouthY ?: (f.top + f.height * 0.78f)
+    val w = f.width * 1.3f
+    val h = f.height * 0.55f
+    return Box(cx - w / 2, cy - h * 0.4f, w, h)
+}
+
+/** Zona de la frente: sirve de control, porque si se mueve igual es el teléfono o la cabeza, no el cepillo. */
+fun foreheadRegion(sighting: FaceSighting): Box {
+    val f = sighting.face
+    return Box(f.left + f.width * 0.2f, f.top, f.width * 0.6f, f.height * 0.25f)
+}
+
 /**
- * Decides, frame by frame, whether the person in front of the front camera is brushing their teeth.
+ * Reduce una zona de la imagen a una cuadrícula pequeña de brillos (0..255), para comparar cuadros.
+ * [pixels] son ARGB, fila por fila, de una imagen de [imageWidth] x [imageHeight].
+ */
+fun sampleGrid(pixels: IntArray, imageWidth: Int, imageHeight: Int, region: Box, cols: Int = 16, rows: Int = 12): FloatArray? {
+    val left = region.left.coerceIn(0f, imageWidth - 1f)
+    val top = region.top.coerceIn(0f, imageHeight - 1f)
+    val right = region.right.coerceIn(0f, imageWidth.toFloat())
+    val bottom = region.bottom.coerceIn(0f, imageHeight.toFloat())
+    if (right - left < cols || bottom - top < rows) return null
+    val cellW = (right - left) / cols
+    val cellH = (bottom - top) / rows
+    val grid = FloatArray(cols * rows)
+    for (r in 0 until rows) {
+        for (c in 0 until cols) {
+            var sum = 0f
+            // Cuatro muestras por celda bastan y son rápidas.
+            for (sy in 0..1) for (sx in 0..1) {
+                val x = (left + cellW * (c + 0.25f + sx * 0.5f)).toInt().coerceIn(0, imageWidth - 1)
+                val y = (top + cellH * (r + 0.25f + sy * 0.5f)).toInt().coerceIn(0, imageHeight - 1)
+                val p = pixels[y * imageWidth + x]
+                sum += 0.299f * ((p shr 16) and 0xFF) + 0.587f * ((p shr 8) and 0xFF) + 0.114f * (p and 0xFF)
+            }
+            grid[r * cols + c] = sum / 4f
+        }
+    }
+    return grid
+}
+
+private fun meanDifference(a: FloatArray?, b: FloatArray?): Float? {
+    if (a == null || b == null || a.size != b.size) return null
+    var total = 0f
+    for (i in a.indices) total += abs(a[i] - b[i])
+    return total / a.size
+}
+
+/**
+ * Decide si te estás cepillando frente a la cámara frontal.
  *
- * It cannot see the toothbrush itself. It looks for what brushing does to the body: one hand held
- * at the mouth that keeps making small back-and-forth movements. All distances are divided by the
- * shoulder width, so it works at any distance from the phone, and the hand is measured relative to
- * the mouth, so moving the head or the phone does not count as brushing.
+ * Busca tu cara y mide cuánto cambia la zona de la boca de un cuadro al siguiente, siguiendo
+ * a la cara. Cepillarse mueve sin parar el cepillo, la mano y la mandíbula, mientras la frente
+ * casi no cambia. Si la frente cambia igual, es el teléfono o la cabeza moviéndose, y no cuenta.
+ * No hace falta que se vean los hombros ni la muñeca, solo la cara.
  */
 class BrushingDetector(
-    private val minConfidence: Float = 0.5f,
-    /** How close to the mouth the hand must be, in shoulder widths. */
-    private val nearMouth: Float = 0.6f,
-    /** How far the hand must travel within [motionWindowMs], in shoulder widths. */
-    private val minTravel: Float = 0.25f,
-    private val motionWindowMs: Long = 1_200L,
-    private val verdictWindowMs: Long = 1_000L,
-    /** Share of frames in [verdictWindowMs] that must look like brushing. */
-    private val verdictShare: Float = 0.6f,
+    /** Cambio medio mínimo en la boca (brillo 0..255) para contar un cuadro como cepillado. */
+    private val minMouthMotion: Float = 5f,
+    /** Cuánto más debe moverse la boca que la frente. */
+    private val minExtraMotion: Float = 3f,
+    private val windowMs: Long = 1_500L,
+    private val startShare: Float = 0.45f,
+    private val keepShare: Float = 0.25f,
 ) {
-    private data class HandSample(val atMs: Long, val x: Float, val y: Float)
-    private data class FrameVerdict(val atMs: Long, val brushing: Boolean)
+    private data class Verdict(val atMs: Long, val active: Boolean)
 
-    private val handTrail = ArrayDeque<HandSample>()
-    private val verdicts = ArrayDeque<FrameVerdict>()
+    private var lastMouth: FloatArray? = null
+    private var lastForehead: FloatArray? = null
+    private val verdicts = ArrayDeque<Verdict>()
+    private var brushing = false
+    private var level = 0f
 
     fun reset() {
-        handTrail.clear()
+        lastMouth = null
+        lastForehead = null
         verdicts.clear()
+        brushing = false
+        level = 0f
     }
 
-    fun onFrame(frame: BrushingFrame?, nowMs: Long): BrushingSignal {
-        val signal = evaluate(frame, nowMs)
-        verdicts.addLast(FrameVerdict(nowMs, signal.handAtMouth && signal.moving))
-        while (verdicts.isNotEmpty() && nowMs - verdicts.first().atMs > verdictWindowMs) verdicts.removeFirst()
-        val share = verdicts.count { it.brushing }.toFloat() / verdicts.size
-        // Needs a few frames before it can say yes, so one lucky frame is never enough.
-        val brushing = verdicts.size >= MIN_FRAMES_FOR_VERDICT && share >= verdictShare
-        return signal.copy(brushing = brushing)
-    }
-
-    private fun evaluate(frame: BrushingFrame?, nowMs: Long): BrushingSignal {
-        val none = BrushingSignal(faceVisible = false, handAtMouth = false, moving = false, brushing = false)
-        if (frame == null) {
-            handTrail.clear()
-            return none
+    /** Un cuadro. Sin cara, [mouthGrid] y [foreheadGrid] van nulos. */
+    fun onFrame(faceVisible: Boolean, mouthGrid: FloatArray?, foreheadGrid: FloatArray?, nowMs: Long): BrushingSignal {
+        var active = false
+        if (faceVisible) {
+            val mouth = meanDifference(lastMouth, mouthGrid)
+            val forehead = meanDifference(lastForehead, foreheadGrid) ?: 0f
+            if (mouth != null) {
+                val extra = mouth - forehead
+                active = mouth >= minMouthMotion && extra >= minExtraMotion
+                level = level * 0.6f + (extra / 20f).coerceIn(0f, 1f) * 0.4f
+            }
+            lastMouth = mouthGrid
+            lastForehead = foreheadGrid
+        } else {
+            lastMouth = null
+            lastForehead = null
+            level *= 0.6f
         }
-        val left = frame.leftShoulder?.takeIf { it.confidence >= minConfidence }
-        val right = frame.rightShoulder?.takeIf { it.confidence >= minConfidence }
-        val mouthPoints = listOfNotNull(frame.mouthLeft, frame.mouthRight).filter { it.confidence >= minConfidence }
-        val nose = frame.nose?.takeIf { it.confidence >= minConfidence }
-        if (left == null || right == null || mouthPoints.isEmpty() || nose == null) {
-            handTrail.clear()
-            return none
+        verdicts.addLast(Verdict(nowMs, active))
+        while (verdicts.isNotEmpty() && nowMs - verdicts.first().atMs > windowMs) verdicts.removeFirst()
+        val share = verdicts.count { it.active }.toFloat() / verdicts.size
+        // Cuesta un poco más empezar que seguir, para que no parpadee entre cuadros.
+        brushing = when {
+            verdicts.size < MIN_FRAMES -> false
+            brushing -> share >= keepShare
+            else -> share >= startShare
         }
-        val scale = hypot(right.x - left.x, right.y - left.y)
-        if (scale < MIN_SHOULDER_WIDTH_PX) {
-            handTrail.clear()
-            return none
-        }
-        val mouthX = mouthPoints.map { it.x }.average().toFloat()
-        val mouthY = mouthPoints.map { it.y }.average().toFloat()
-
-        val closest = frame.handPoints
-            .filter { it.confidence >= minConfidence }
-            .minByOrNull { hypot(it.x - mouthX, it.y - mouthY) }
-        val distance = closest?.let { hypot(it.x - mouthX, it.y - mouthY) / scale }
-        if (closest == null || distance == null || distance > nearMouth) {
-            handTrail.clear()
-            return BrushingSignal(faceVisible = true, handAtMouth = false, moving = false, brushing = false)
-        }
-
-        // Track the hand relative to the mouth, in shoulder widths.
-        handTrail.addLast(HandSample(nowMs, (closest.x - mouthX) / scale, (closest.y - mouthY) / scale))
-        while (handTrail.isNotEmpty() && nowMs - handTrail.first().atMs > motionWindowMs) handTrail.removeFirst()
-        var travel = 0f
-        handTrail.zipWithNext { a, b -> travel += hypot(b.x - a.x, b.y - a.y) }
-        val moving = handTrail.size >= MIN_FRAMES_FOR_VERDICT && travel >= minTravel
-        return BrushingSignal(faceVisible = true, handAtMouth = true, moving = moving, brushing = false)
+        return BrushingSignal(faceVisible = faceVisible, brushing = brushing, level = level)
     }
 
     private companion object {
-        const val MIN_FRAMES_FOR_VERDICT = 4
-        const val MIN_SHOULDER_WIDTH_PX = 20f
+        const val MIN_FRAMES = 4
     }
 }

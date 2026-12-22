@@ -33,7 +33,7 @@ class Sounds(context: Context) {
     fun startMusic() {
         if (music != null) return
         val melody = listOf(523, 659, 784, 1047, 784, 659, 523, 659, 784, 1047, 784, 659, 587, 740, 880, 1175, 880, 740, 523, 659, 784, 1047, 784, 659)
-        val notes = melody.mapIndexed { i, f -> Note(f.toDouble(), 0.17, i * 0.18, square = true, volume = 0.06) }
+        val notes = melody.mapIndexed { i, f -> Note(f.toDouble(), 0.17, i * 0.18, square = true, volume = 0.12) }
         music = loop(render(notes, totalSeconds = 4.3), AudioAttributes.USAGE_MEDIA)
     }
 
