@@ -15,6 +15,13 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
+        // Solo los procesadores de teléfonos Android actuales: la APK pesa mucho menos.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+    }
+
+    // Librerías nativas comprimidas dentro de la APK, para que la descarga sea pequeña.
+    packaging {
+        jniLibs.useLegacyPackaging = true
     }
 
     buildTypes {
